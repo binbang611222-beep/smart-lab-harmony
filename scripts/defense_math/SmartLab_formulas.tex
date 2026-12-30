@@ -1,0 +1,102 @@
+% !TEX program = xelatex
+% UTF-8. Compile with XeLaTeX or Tectonic on a computer with SimSun,
+% Times New Roman and Cambria Math installed.
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=21mm,top=18mm,bottom=18mm]{geometry}
+\usepackage{amsmath,fontspec,unicode-math,xcolor}
+\setmainfont{Times New Roman}
+\newfontfamily\song{SimSun}
+\setmathfont{Cambria Math}
+\definecolor{navy}{HTML}{003B77}
+\definecolor{ink}{HTML}{172C40}
+\definecolor{slate}{HTML}{45617A}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\newcommand{\cn}[1]{{\song #1}}
+\newcommand{\head}[2]{%
+  {\color{navy}\fontsize{11}{13}\selectfont \textbf{SmartLab}\quad\cn{扬州大学电子信息工程专业综合实习}\hfill\cn{第}\,28\,\cn{题}\quad #1 / 2\par}
+  \vspace{5pt}{\color{navy}\hrule height .9pt}\vspace{13pt}
+  {\color{navy}\fontsize{21}{26}\selectfont\cn{#2}\par}\vspace{6pt}
+  {\color{slate}\fontsize{10.5}{14}\selectfont\cn{基于鸿蒙的高值实验仪器运行状态监测与告警系统}\hfill\cn{答辩公式核验稿}\par}\vspace{8pt}}
+\newcommand{\sub}[2]{\par\vspace{15pt}{\color{navy}\fontsize{15.5}{20}\selectfont\textbf{#1}\quad #2\par}\vspace{6pt}}
+\newcommand{\src}[1]{\par\vspace{5pt}{\fontsize{10}{13}\selectfont\color{slate}\cn{实现依据}\quad#1\par}}
+\newcommand{\sepblock}{\par\vfil{\color{slate}\hrule height .35pt}}
+\newcommand{\bodyline}[1]{\noindent#1\par}
+\begin{document}
+\color{ink}\fontsize{11.5}{19}\selectfont
+\setlength{\abovedisplayskip}{9pt}
+\setlength{\belowdisplayskip}{9pt}
+\setlength{\abovedisplayshortskip}{9pt}
+\setlength{\belowdisplayshortskip}{9pt}
+\head{1}{烟雾判警与蜂鸣器分频}
+\sub{01}{MQ-2 \cn{先滤除尖峰，再按有效样本判警}}
+\bodyline{\cn{记} $x_k$ \cn{为第} $k$ \cn{次有效采集的} ADC \cn{读数。窗口填满后，先取三点中值，再对五个中值求平均。}}
+\begin{equation}
+ m_k=\operatorname{med}(x_k,x_{k-1},x_{k-2}),\qquad
+ y_k=\frac{1}{5}\sum_{i=0}^{4}m_{k-i}
+\end{equation}
+\bodyline{\cn{预热} 60\,s \cn{期间更新滤波窗口。只有质量码为} \textit{ok} \cn{的滤波值才推进状态机，其他输入保持原状态。}}
+\bodyline{\cn{默认高阈值为} 300\cn{，回差为} 20\cn{，紧急裕量为} 100\cn{。下列条件均针对未舍入的滤波值。}}
+\begin{equation}
+ \begin{aligned}
+  y_k&>300 &&\text{\cn{连续三个有效值超限后报警}}\\
+  y_k&\ge400 &&\text{\cn{立即报警，跳过连续确认}}\\
+  y_k&\le300-20=280 &&\text{\cn{连续三个有效值达标后解除报警}}
+ \end{aligned}
+\end{equation}
+\bodyline{\cn{例如，满窗读数从} 200 \cn{阶跃至} 450\cn{，前六次滤波输出依次为} 200\cn{、}250\cn{、}300\cn{、}350\cn{、}400\cn{、}450\cn{。}}
+\bodyline{\cn{第三次恰好等于高阈值，第四次开始确认，第五次触发紧急报警。}}
+\src{sensor\_filter.h, sensor\_filter.c, edge\_alarm\_fsm.c, board.c}
+\sepblock
+\sub{02}{PWM0 \cn{采用} 40\,MHz \cn{时钟，周期计数保持在} 16 \cn{位范围内}}
+\bodyline{\cn{记} $f$ \cn{为限幅后的非零目标频率，单位为} Hz\cn{。驱动以整数除法计算周期计数} $D$\cn{。}}
+\begin{equation}
+ D=\left\lfloor\frac{40\,000\,000}{f}\right\rfloor,\qquad
+ f_{\mathrm{PWM}}=\frac{40\,000\,000}{D}
+\end{equation}
+\bodyline{\cn{无符号} 16 \cn{位计数器最多容纳} $65\,535$ \cn{个时钟周期，可输出的理论最低频率为}}
+\begin{equation}
+ f_{\min}=\frac{40\,000\,000}{2^{16}-1}\approx610.36\,\mathrm{Hz}
+\end{equation}
+\bodyline{\cn{固件将非零目标频率的下限设为} 620\,Hz\cn{，保留计数余量。软件上限为} 8000\,Hz\cn{。}}
+\begin{equation}
+ 620\le f\le8000\;\Rightarrow\;5000\le D\le64516
+\end{equation}
+\bodyline{\cn{在} 620\,Hz \cn{处，若沿用} 160\,MHz \cn{时钟，周期计数将达到} $258\,064$\cn{，超出} 16 \cn{位上限。}}
+\src{hardware/firmware\_hi3861/board.c \quad pwm0\_write\_tone(), sl\_board\_init()}
+\vfil
+\newpage
+\head{2}{日均值合并与振动峰值}
+\sub{03}{\cn{按样本数合并冷、热数据，保持原始样本的权重}}
+\bodyline{\cn{在同一} UTC \cn{日期内，按设备和传感器分组。下标} $c$ \cn{代表归档数据，} $h$ \cn{代表在线明细。}}
+\bodyline{\cn{两组样本数分别为} $n_c$ \cn{和} $n_h$\cn{，均值分别为} $\bar{x}_c$ \cn{和} $\bar{x}_h$\cn{。两组均存在时，日均值为}}
+\begin{equation}
+ \bar{x}=\frac{n_c\bar{x}_c+n_h\bar{x}_h}{n_c+n_h}
+\end{equation}
+\bodyline{\cn{查询时由冷数据均值和样本数还原总和，热数据直接求和。只有一组时采用该组的均值。}}
+\bodyline{\cn{归档写入和对应明细的删除在同一事务中提交，查询在同一快照中读取两组数据。}}
+\vspace{8pt}
+\bodyline{\cn{接口测试中，三条归档样本的均值为} 10\cn{，新增一条明细的值为} 30\cn{。四条样本的日均值为}}
+\begin{equation}
+ \bar{x}=\frac{3\times10+1\times30}{3+1}=15
+\end{equation}
+\bodyline{\cn{直接平均两个分组均值将得到} 20\cn{，原因是只含一条样本的热数据占了一半权重。}}
+\src{labService.ts, retentionService.ts, api.test.ts \quad \cn{日汇总合并用例}}
+\sepblock
+\sub{04}{Android \cn{节点对去重力后的三轴合量取窗口峰值}}
+\bodyline{\cn{优先读取系统返回的线性加速度。若任一轴缺失，改用包含重力的三轴读数} $r_{j,k}$\cn{。}}
+\bodyline{\cn{对每个方向} $j\in\{x,y,z\}$\cn{，用一阶低通估计重力分量} $g_{j,k}$\cn{，再从原始读数中扣除。}}
+\begin{equation}
+ g_{j,k}=0.8g_{j,k-1}+0.2r_{j,k},\qquad
+ a_{j,k}=r_{j,k}-g_{j,k}
+\end{equation}
+\bodyline{\cn{设} $W$ \cn{为一个上报窗口。每次采样先计算三轴线性加速度的合量并限幅，再取窗口最大值。}}
+\begin{equation}
+ A_{\mathrm{peak}}=\max_{k\in W}\min\left(20,\sqrt{a_{x,k}^2+a_{y,k}^2+a_{z,k}^2}\right)
+\end{equation}
+\bodyline{\cn{加速度单位为} $\mathrm{m/s^2}$\cn{，单点合量上限为} $20\,\mathrm{m/s^2}$\cn{。当合量达到} $2.5\,\mathrm{m/s^2}$ \cn{时触发异常处理。}}
+\bodyline{\cn{固定手机位置和安装方向后，窗口峰值可用于比较同一仪器在不同时段的振动强度。}}
+\src{android-app/src/views/SensorNodeView.tsx \quad onMotion(), uploadWindow()}
+\vfil
+\end{document}
